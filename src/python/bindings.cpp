@@ -12,7 +12,6 @@
 
 #include <array>
 #include <complex>
-#include <cstring>
 #include <map>
 #include <string>
 #include <type_traits>
@@ -34,21 +33,20 @@ using namespace nb::literals;
 
 namespace {
 
-// A freshly-allocated, owned NumPy array -- a safe copy of Result's
-// statevector, not a view into its (temporary) storage. See
-// docs/adr/0004-qiskit-backendv2-and-python-boundary.md: "Statevector is a
-// copy, not a view."
+// A zero-copy, read-only NumPy view backed by the Python Result object's
+// native std::vector<std::complex<double>>. Passing `owner` (the Result
+// wrapper handle) keeps the C++ Result alive for as long as the NumPy array
+// or any view derived from it exists, while `const std::complex<double>`
+// marks the ndarray read-only so shared native memory cannot be mutated.
 nb::object statevector_to_numpy(
+    nb::handle owner,
     const std::optional<std::vector<std::complex<double>>>& statevector) {
     if (!statevector.has_value()) {
         return nb::none();
     }
     const std::size_t n = statevector->size();
-    auto* data = new std::complex<double>[n];
-    std::memcpy(data, statevector->data(), n * sizeof(std::complex<double>));
-    nb::capsule owner(data,
-                      [](void* p) noexcept { delete[] static_cast<std::complex<double>*>(p); });
-    return nb::cast(nb::ndarray<nb::numpy, std::complex<double>, nb::ndim<1>>(data, {n}, owner));
+    return nb::cast(nb::ndarray<nb::numpy, const std::complex<double>, nb::ndim<1>>(
+        statevector->data(), {n}, owner));
 }
 
 // menos::BitString is not exposed as a Python class (no Python-side use
@@ -477,7 +475,10 @@ NB_MODULE(_core, m) {
         .def_prop_ro("counts",
                      [](const menos::Result& r) { return counts_to_hex_dict(r.counts()); })
         .def_prop_ro("statevector",
-                     [](const menos::Result& r) { return statevector_to_numpy(r.statevector()); })
+                     [](nb::handle self) {
+                         const auto& r = nb::cast<const menos::Result&>(self);
+                         return statevector_to_numpy(self, r.statevector());
+                     })
         .def_prop_ro("expectation_value", &menos::Result::expectation_value)
         // None for every exact result; set only for a statistical estimate.
         .def_prop_ro("expectation_standard_error", &menos::Result::expectation_standard_error)

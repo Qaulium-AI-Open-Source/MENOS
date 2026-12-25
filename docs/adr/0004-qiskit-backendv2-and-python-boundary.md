@@ -99,11 +99,16 @@ execution this session.
   found by reading nanobind's source, not assumed from pybind11 (which
   nanobind resembles but isn't identical to).
 
-- **Statevector is a copy, not a view.** `Result.statevector` allocates a
-  fresh NumPy array and copies the C++ `std::vector` into it (`bindings.cpp`'s
-  `statevector_to_numpy`). Simpler lifetime story than a zero-copy view
-  tied to a temporary `Result`; the spec explicitly prefers a safe copy
-  over an unsafe optimization.
+- **Statevector is a zero-copy, read-only view.** `Result.statevector` returns
+  a read-only `complex128` NumPy `ndarray` backed directly by the C++
+  `Result`'s `std::vector<std::complex<double>>` (`bindings.cpp`'s
+  `statevector_to_numpy`), with the Python `Result` wrapper passed as the
+  `ndarray` owner so the native buffer remains alive for as long as the array
+  or any NumPy view derived from it exists. Read-only (`const
+  std::complex<double>`) prevents unintended mutation of shared native memory;
+  callers needing a writable buffer can call `.copy()`. (Supersedes the
+  original copy-on-export choice to eliminate duplicate 1 GiB+ allocations at
+  26+ qubits.)
 
 - **`shots` default = 1024, matching `BasicSimulator`'s own default** (not
   invented). `seed_simulator` default = `None`; when unset,
